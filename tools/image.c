@@ -58,6 +58,11 @@ int32_t get_kernel_info(kernel_info_t *kinfo, const char *img, int32_t imglen)
 {
     kinfo->is_be = 0;
 
+    if (!img || imglen < (int32_t)sizeof(arm64_hdr_t)) {
+        tools_loge_exit("kernel image too small for arm64 header: imglen=0x%x (need >= 0x%zx)\n",
+                        imglen, sizeof(arm64_hdr_t));
+    }
+
     arm64_hdr_t *khdr = (arm64_hdr_t *)img;
     if (strncmp(khdr->magic, KERNEL_MAGIC, strlen(KERNEL_MAGIC))) {
         tools_loge_exit("kernel image magic error: %s\n", khdr->magic);
@@ -85,7 +90,8 @@ int32_t get_kernel_info(kernel_info_t *kinfo, const char *img, int32_t imglen)
     }
 
     kinfo->load_offset = u64le(khdr->kernel_offset);
-    kinfo->kernel_size = u64le(khdr->kernel_size_le);
+    uint64_t hdr_image_size = u64le(khdr->kernel_size_le);
+    kinfo->kernel_size = (int32_t)hdr_image_size;
 
     uint8_t flag = u64le(khdr->kernel_flag_le) & 0x0f;
     kinfo->is_be = flag & 0x01;
@@ -109,6 +115,21 @@ int32_t get_kernel_info(kernel_info_t *kinfo, const char *img, int32_t imglen)
     tools_logi("kernel load_offset: 0x%08x\n", kinfo->load_offset);
     tools_logi("kernel kernel_size: 0x%08x\n", kinfo->kernel_size);
     tools_logi("kernel page_shift: %d\n", kinfo->page_shift);
+
+    // Reject severely truncated or still-compressed kernel images early,
+    // before kallsyms analysis fails with a misleading token_table error.
+    if (hdr_image_size > 0 && (uint64_t)imglen < hdr_image_size / 2) {
+        tools_loge_exit(
+            "kernel image appears truncated or still compressed: file imglen=0x%08x (%d bytes) "
+            "is far smaller than arm64 header image_size=0x%" PRIx64 " (%" PRIu64 " bytes). "
+            "Decompress the kernel (e.g. magiskboot decompress) before patching.\n",
+            imglen, imglen, hdr_image_size, hdr_image_size);
+    } else if (hdr_image_size > 0 && (uint64_t)imglen < hdr_image_size) {
+        tools_logw(
+            "kernel file imglen=0x%08x is smaller than header image_size=0x%" PRIx64 " "
+            "(delta=0x%" PRIx64 "; normal if .bss is omitted, otherwise verify decompression)\n",
+            imglen, hdr_image_size, hdr_image_size - (uint64_t)imglen);
+    }
 
     return 0;
 }
