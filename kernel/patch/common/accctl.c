@@ -27,7 +27,9 @@ static int avc_denied_replace(struct selinux_state *_state, void *_ssid, void *_
 
 allow:
     struct av_decision *avd = (struct av_decision *)_avd;
-    if ((uint64_t)_state <= 0xffffffffL) {
+    /* In 8-arg state-less avc_denied, arg7 (_flags) is a canonical kernel VA;
+     * in 9-arg state-less avc_denied (with base_perm), arg7 is u32 flags and avd is arg8. */
+    if ((uint64_t)_state <= 0xffffffffUL && (uint64_t)_flags >= 0xffff000000000000UL) {
         avd = (struct av_decision *)_flags;
     }
     avd->allowed = 0xffffffff;
